@@ -26,6 +26,7 @@ class Listener : NotificationListenerService() {
     }
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
+        WakeLog.posted(sbn.packageName)
         take(sbn)
     }
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

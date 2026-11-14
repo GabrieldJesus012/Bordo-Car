@@ -175,10 +175,11 @@ private fun viaLockScreen(ctx: android.content.Context, pkg: String, link: Strin
     }
     return try {
         nm.createNotificationChannel(android.app.NotificationChannel("abrir_rota", "Abrir a rota com o celular bloqueado", android.app.NotificationManager.IMPORTANCE_HIGH))
-        val i = Intent(ctx, com.bordocar.OpenRoute::class.java).putExtra("link", link).putExtra("pkg", pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val i = Intent(ctx, com.bordocar.OpenRoute::class.java).putExtra("link", link).putExtra("pkg", pkg).putExtra("at", System.currentTimeMillis()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        nm.cancel(com.bordocar.OpenRoute.NOTE_ID)
         val pi = android.app.PendingIntent.getActivity(ctx, 7, i, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
         val n = android.app.Notification.Builder(ctx, "abrir_rota").setSmallIcon(com.bordocar.R.drawable.ic_stat).setContentTitle("Abrindo a rota…")
-            .setCategory(android.app.Notification.CATEGORY_NAVIGATION).setFullScreenIntent(pi, true).setAutoCancel(true).setTimeoutAfter(20_000L).build()
+            .setCategory(android.app.Notification.CATEGORY_NAVIGATION).setFullScreenIntent(pi, true).setAutoCancel(true).setOnlyAlertOnce(true).setTimeoutAfter(15_000L).build()
         nm.notify(com.bordocar.OpenRoute.NOTE_ID, n)
         navNote = "celular bloqueado: abrindo pela tela de bloqueio"
         true
@@ -207,6 +208,8 @@ class BordoSession : Session() {
         Drive.init(app)
         // back in the car: it's no longer parked anywhere
         com.bordocar.Parking.clear(app)
+        // a notice left from a route opened earlier must not open anything (nor light the screen) later
+        try { app.getSystemService(android.app.NotificationManager::class.java).cancel(com.bordocar.OpenRoute.NOTE_ID) } catch (e: Exception) { }
         // the GPS keeps counting while Waze or Maps is on the car screen
         DriveService.start(app)
         val screen = DashScreen(carContext)

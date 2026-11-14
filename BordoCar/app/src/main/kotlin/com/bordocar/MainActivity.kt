@@ -317,6 +317,8 @@ class MainActivity : ComponentActivity() {
                     if (tap.isNotBlank()) Text("Último toque na tela do carro: $tap", color = Sub, fontSize = 12.sp)
                     val hist = com.bordocar.car.navHistory.toList()
                     if (hist.isNotEmpty()) Text("Destinos enviados pelo carro (o mais novo em cima):\n" + hist.take(8).joinToString("\n"), color = Sub, fontSize = 12.sp)
+                    val wake = WakeLog.entries.toList()
+                    if (wake.isNotEmpty()) Text("Vezes que a tela do celular ligou com o carro conectado (o mais novo em cima):\n" + wake.take(10).joinToString("\n"), color = Sub, fontSize = 12.sp)
                     if (Weather.lastNote.isNotBlank()) Text("Clima: ${Weather.lastNote}", color = Sub, fontSize = 12.sp)
                     if (DriveService.running || Drive.lastFixAt > 0L) {
                         val ago = if (Drive.lastFixAt > 0L) "${(System.currentTimeMillis() - Drive.lastFixAt) / 1000} s" else "nenhum ainda"

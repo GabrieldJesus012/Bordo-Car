@@ -30,6 +30,7 @@ class DriveService : Service(), LocationListener {
         running = true
         startForegroundNotice()
         startGps()
+        WakeLog.start(this)
         watch.removeCallbacks(check); watch.postDelayed(check, 10_000L)
         return START_STICKY
     }
@@ -81,6 +82,7 @@ class DriveService : Service(), LocationListener {
 
     override fun onDestroy() {
         watch.removeCallbacks(check)
+        WakeLog.stop(this)
         try { lm?.removeUpdates(this) } catch (e: Exception) { }
         lm = null
         running = false
