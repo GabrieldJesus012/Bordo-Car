@@ -58,7 +58,13 @@ class Listener : NotificationListenerService() {
         NavNotice.key = sbn.key
         NavNotice.removedAt = 0L
         NavNotice.app = app
-        if (!sameRoute) NavNotice.startedAt = System.currentTimeMillis()
+        if (!sameRoute) {
+            val now = System.currentTimeMillis()
+            NavNotice.startedAt = now
+            // a destination chosen in Bordo Car is this route's only when it was chosen just before it started; an older one is of
+            // another trip (a route started in Waze itself afterwards showed "2 km left" to the old place while Waze said 16)
+            if (NavNotice.target != null && now - NavNotice.targetAt > 3 * 60_000L) { NavNotice.target = null; MapRoute.clear() }
+        }
         // Waze puts the song playing (from Spotify) in that small line: that isn't about the route
         val music = listOf(NowPlaying.artist, NowPlaying.title).filter { it.length >= 3 }
         val subRoute = if (music.any { m -> sub.contains(m, ignoreCase = true) || m.contains(sub.trim(), ignoreCase = true) && sub.trim().length >= 3 }) "" else sub

@@ -1331,7 +1331,9 @@ internal fun arrival(now: Long, navigating: Boolean, left: Remaining.Left?, done
     }
     val tgt = NavNotice.target
     val pos = Drive.pos
-    val fresh = tgt != null && NavNotice.targetAt > 0 && now - NavNotice.targetAt < 6 * 3600_000L
+    // (only the destination chosen for this route: picked at most 3 minutes before it started)
+    val fresh = tgt != null && NavNotice.targetAt > 0 && now - NavNotice.targetAt < 6 * 3600_000L &&
+        (NavNotice.startedAt == 0L || NavNotice.targetAt >= NavNotice.startedAt - 3 * 60_000L)
     if (km == null && fresh && pos != null) { km = dist(pos, tgt!!) / 1000.0; approx = true }
     if (eta == null && km != null) {
         // no arrival time: what's left at the trip's average speed (30 km/h at the start)
