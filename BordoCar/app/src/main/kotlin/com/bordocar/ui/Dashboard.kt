@@ -1334,7 +1334,11 @@ internal fun arrival(now: Long, navigating: Boolean, left: Remaining.Left?, done
     // (only the destination chosen for this route: picked at most 3 minutes before it started)
     val fresh = tgt != null && NavNotice.targetAt > 0 && now - NavNotice.targetAt < 6 * 3600_000L &&
         (NavNotice.startedAt == 0L || NavNotice.targetAt >= NavNotice.startedAt - 3 * 60_000L)
-    if (km == null && fresh && pos != null) { km = dist(pos, tgt!!) / 1000.0; approx = true }
+    if (km == null && fresh && pos != null) {
+        // along the road to it (Mapbox's way), or else in a straight line (then marked "≈")
+        val road = MapRoute.leftOnRoute(pos)
+        if (road != null) km = road / 1000.0 else { km = dist(pos, tgt!!) / 1000.0; approx = true }
+    }
     if (eta == null && km != null) {
         // no arrival time: what's left at the trip's average speed (30 km/h at the start)
         val avg = if (doneS >= 120 && doneM > 500) (doneM / doneS * 3.6).coerceIn(15.0, 110.0) else 30.0

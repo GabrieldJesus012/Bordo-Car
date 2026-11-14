@@ -83,6 +83,8 @@ object MapRoute {
                 val url = "https://api.mapbox.com/directions/v5/mapbox/driving/${from.lon},${from.lat};${to.lon},${to.lat}" +
                     "?steps=true&geometries=geojson&overview=full&language=pt-BR&access_token=$tok"
                 parse(JSONObject(httpGet(url, 12_000)))
+                // the whole way to the destination chosen in Bordo Car, kept apart (the routes near a turn replace [points])
+                if (keep) { fullPts = points; fullCum = cum }
                 note = "rota do Mapbox: ${turns.size} curvas"
             } catch (e: Exception) { note = "rota do Mapbox não veio: ${e.javaClass.simpleName}"; points = emptyList(); turns = emptyList() }
         }.start()
@@ -95,7 +97,18 @@ object MapRoute {
         if (distToRoute(here) > 80.0) request(ctx, here, t)
     }
 
-    fun clear() { target = null; points = emptyList(); turns = emptyList() }
+    fun clear() { target = null; points = emptyList(); turns = emptyList(); fullPts = emptyList(); fullCum = DoubleArray(0) }
+
+    @Volatile private var fullPts: List<LL> = emptyList()
+    @Volatile private var fullCum = DoubleArray(0)
+    /** How far it still is along the road to the destination chosen in Bordo Car (metres), or null when you're off that way. */
+    fun leftOnRoute(here: LL): Double? {
+        val pts = fullPts; val c = fullCum
+        if (pts.size < 2 || c.size != pts.size) return null
+        var best = Double.MAX_VALUE; var at = 0.0
+        for (i in pts.indices) { val d = dist(pts[i], here); if (d < best) { best = d; at = c[i] } }
+        return if (best > 150.0) null else (c.last() - at).coerceAtLeast(0.0)
+    }
 
     private var miniKey = ""
     private var miniAt = 0L
