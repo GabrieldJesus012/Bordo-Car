@@ -204,6 +204,7 @@ fun Dashboard(ctx: Context, actions: DashActions, padL: Dp, padT: Dp, padR: Dp, 
         }
     }
     val navigating = NavNotice.active(now)
+    androidx.compose.runtime.SideEffect { Modes.settle(ctx, now) }
     // the preview of the map of the turn shows Estrada, whatever the mode
     if (JunctionPreview.active(now)) { RoadDashLook(now, bat, charging, wx, city, padL, padT, padR, padB); return }
     if (RouteView.show != null && Modes.shown(now) == "normal" && !Sport.showing(now)) { RouteMapScreen(now, padL, padT, padR, padB); return }
