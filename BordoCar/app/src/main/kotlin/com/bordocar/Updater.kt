@@ -1,29 +1,32 @@
 package com.bordocar
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
+import android.os.Build
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.FileProvider
 import androidx.lifecycle.withResumed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
  * Updates the app from inside it, the same way as PreFinanças: compares with the newest version (ultima.json, which the GitHub build
- * puts next to the APK), downloads it and opens Android's own install screen.
+ * puts next to the APK), downloads it and hands over to AAEnabler, which installs it so that Android Auto accepts it.
  */
 object Updater {
     class Version(val code: Int, val name: String, val news: String)
 
+    private const val ENABLER = "com.aaenabler.app"
     private val base get() = "https://github.com/${BuildConfig.UPDATE_REPO}/releases/download/app"
     /** False in a build made outside GitHub: it doesn't know where to look. */
     val available: Boolean get() = BuildConfig.UPDATE_REPO.isNotBlank()
@@ -60,45 +63,74 @@ object Updater {
 
     fun later(ctx: Context) { offer?.let { Prefs(ctx).put("updateLater", it.name) }; offer = null }
 
-    /** Downloads the new version and opens Android's install screen (it asks before installing, and keeps your data). */
-    suspend fun install(act: ComponentActivity) {
+    /**
+     * Downloads the new version to the phone's Downloads and opens AAEnabler, which installs it: Android Auto looks at who installed
+     * an app, and an update put in by Android's own install screen makes it drop Bordo Car.
+     */
+    suspend fun update(act: ComponentActivity) {
+        val v = offer ?: return
         offer = null
         if (busy) return
-        if (!act.packageManager.canRequestPackageInstalls()) {
-            status = "Permita que o Bordo Car instale apps, volte e toque em Procurar atualização de novo."
-            try { act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}"))) } catch (e: Exception) { }
+        if (Build.VERSION.SDK_INT < 29) {   // (older Androids: the browser saves it to Downloads)
+            try { act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$base/BordoCar.apk"))); status = "Quando o download terminar, abra o AAEnabler e escolha o BordoCar.apk." }
+            catch (e: Exception) { status = "Não foi possível abrir o download." }
             return
         }
         busy = true; status = "Baixando a atualização…"
         try {
-            val apk = file(act)
-            withContext(Dispatchers.IO) { download("$base/BordoCar.apk", apk) }
-            val uri = FileProvider.getUriForFile(act, act.packageName + ".fileprovider", apk)
+            val name = "BordoCar-${v.name}.apk"
+            withContext(Dispatchers.IO) { saveToDownloads(act, name) }
             // (Android ignores it from the background: if you went to another app meanwhile, it opens when you come back)
             act.lifecycle.withResumed {
-                act.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                val open = act.packageManager.getLaunchIntentForPackage(ENABLER)
+                status = (if (open != null) "Salvo em Downloads. No AAEnabler" else "Salvo em Downloads. Abra o AAEnabler (não achei ele neste celular)") +
+                    ": toque em Select local APK, escolha $name e toque em Install app."
+                if (open != null) try { act.startActivity(open); android.widget.Toast.makeText(act, "Escolha $name em Downloads", android.widget.Toast.LENGTH_LONG).show() } catch (e: Exception) { }
             }
-            status = ""
         } catch (e: kotlinx.coroutines.CancellationException) { status = ""; throw e }
         catch (e: Exception) { status = "Não foi possível baixar a atualização. Confira a internet e tente de novo." }
         finally { busy = false }
     }
 
-    private fun file(ctx: Context) = File(File(ctx.cacheDir, "atualizacao").apply { mkdirs() }, "BordoCar.apk")
-
-    /** Frees the space of an update already installed (left for an hour, as the install screen may still be reading it). */
-    fun tidy(ctx: Context) {
-        try { file(ctx).let { if (!busy && it.exists() && System.currentTimeMillis() - it.lastModified() > 3_600_000L) it.delete() } } catch (e: Exception) { }
+    /** Who installed Bordo Car, as Android recorded it (what Android Auto looks at). */
+    fun installedBy(ctx: Context): String {
+        val p = try {
+            if (Build.VERSION.SDK_INT >= 30) ctx.packageManager.getInstallSourceInfo(ctx.packageName).installingPackageName
+            else @Suppress("DEPRECATION") ctx.packageManager.getInstallerPackageName(ctx.packageName)
+        } catch (e: Exception) { null }
+        return when (p) {
+            null -> "não informado"
+            "com.android.vending" -> "Play Store (é o que o AAEnabler registra)"
+            "com.google.android.packageinstaller", "com.android.packageinstaller" -> "instalador comum do Android"
+            else -> p
+        }
     }
 
-    private fun download(url: String, to: File) {
+    @RequiresApi(29)
+    private fun saveToDownloads(ctx: Context, name: String) {
+        val all = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val cr = ctx.contentResolver
+        // the updates downloaded before (only Bordo Car's own files can be seen here)
+        try { cr.delete(all, MediaStore.MediaColumns.DISPLAY_NAME + " LIKE ?", arrayOf("BordoCar-%.apk")) } catch (e: Exception) { }
+        val uri = cr.insert(all, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }) ?: throw IOException("Downloads não aceitou o arquivo")
+        try {
+            (cr.openOutputStream(uri) ?: throw IOException("Downloads não abriu o arquivo")).use { download("$base/BordoCar.apk", it) }
+            cr.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) { try { cr.delete(uri, null, null) } catch (x: Exception) { }; throw e }
+    }
+
+    private fun download(url: String, out: OutputStream) {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000; c.readTimeout = 30_000
         try {
             if (c.responseCode != 200) throw IOException("Resposta ${c.responseCode}")
             val total = c.contentLengthLong
             var done = 0L; var last = -1
-            c.inputStream.use { input -> to.outputStream().use { out ->
+            c.inputStream.use { input ->
                 val part = ByteArray(65_536)
                 while (true) {
                     val n = input.read(part); if (n < 0) break
@@ -106,7 +138,7 @@ object Updater {
                     val pct = if (total > 0) (done * 100 / total).toInt() else 0
                     if (pct != last) { last = pct; status = "Baixando a atualização… $pct%" }
                 }
-            } }
+            }
             if (total > 0 && done != total) throw IOException("Arquivo incompleto")
         } finally { c.disconnect() }
     }

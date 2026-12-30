@@ -92,7 +92,6 @@ class MainActivity : ComponentActivity() {
         // (the old test log of Waze's notices, no longer kept)
         try { java.io.File(filesDir, "avisos-nav.txt").delete() } catch (e: Exception) { }
         Drive.init(this)
-        Updater.tidy(this)
         setContent { Screen() }
     }
 
@@ -138,8 +137,8 @@ class MainActivity : ComponentActivity() {
             onDismissRequest = { Updater.later(this) },
             containerColor = CardC,
             title = { Text("Versão ${v.name} disponível", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) },
-            text = if (v.news.isBlank()) null else ({ Text("Novidade: ${v.news}", color = Sub, fontSize = 14.sp, modifier = Modifier.verticalScroll(rememberScrollState())) }),
-            confirmButton = { androidx.compose.material3.TextButton({ lifecycleScope.launch { Updater.install(this@MainActivity) } }) { Text("Atualizar", color = Accent, fontWeight = FontWeight.Bold) } },
+            text = { Text((if (v.news.isBlank()) "" else "Novidade: ${v.news}\n\n") + "O app baixa o arquivo e abre o AAEnabler para você instalar.", color = Sub, fontSize = 14.sp, modifier = Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { androidx.compose.material3.TextButton({ lifecycleScope.launch { Updater.update(this@MainActivity) } }) { Text("Atualizar", color = Accent, fontWeight = FontWeight.Bold) } },
             dismissButton = { androidx.compose.material3.TextButton({ Updater.later(this) }) { Text("Depois", color = Sub) } },
         )
     }
@@ -335,7 +334,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 4.dp))
                 if (open) {
                     val raw = NavNotice.lastRaw
-                    Text(CarLog.versions(this@MainActivity), color = Sub, fontSize = 12.sp)
+                    Text(CarLog.versions(this@MainActivity) + "\nInstalado por: " + Updater.installedBy(this@MainActivity), color = Sub, fontSize = 12.sp)
                     val car = CarLog.entries(this@MainActivity)
                     if (car.isNotEmpty()) Text("Tela do carro (o mais novo em cima):\n" + car.take(15).joinToString("\n"), color = Sub, fontSize = 12.sp)
                     val tap = com.bordocar.car.DashSurface.lastTap
