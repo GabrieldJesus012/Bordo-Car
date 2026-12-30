@@ -382,7 +382,14 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
     private var released = false
     private val ui = Handler(Looper.getMainLooper())
     private val reopen = Runnable { open() }
-    private val checkDrawn = Runnable { if (!drawn && surface != null) failed("o painel abriu, mas nada foi desenhado") }
+    // opened but nothing drawn: opened again once only (it may just be slow, and closing it over and over would make it worse)
+    private var redone = false
+    private val checkDrawn = Runnable {
+        if (!drawn && surface != null) {
+            if (redone) note("o painel continua sem desenhar")
+            else { redone = true; failed("o painel abriu, mas nada foi desenhado") }
+        }
+    }
 
     private fun note(what: String) = CarLog.add(carContext, what)
 
@@ -402,9 +409,9 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
         note("tela recebida: ${width}×$height, $dpi dpi")
         val vd = display
         if (vd != null && sameDpi && presentation?.isShowing == true) {
-            try { vd.surface = s; vd.resize(width, height, dpi); fit(); ui.removeCallbacks(checkDrawn); if (!drawn) ui.postDelayed(checkDrawn, 5_000L); return } catch (e: Exception) { note("a tela não foi reaproveitada: " + CarLog.brief(e)) }
+            try { vd.surface = s; vd.resize(width, height, dpi); fit(); ui.removeCallbacks(checkDrawn); if (!drawn) ui.postDelayed(checkDrawn, DRAW_WAIT); return } catch (e: Exception) { note("a tela não foi reaproveitada: " + CarLog.brief(e)) }
         }
-        tries = 0
+        tries = 0; redone = false
         open()
     }
 
@@ -430,7 +437,7 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
             // closed by Android (some versions do it when the screen changes size): opened again
             p.setOnDismissListener { if (presentation === p && !released) failed("o Android fechou o painel") }
             p.show()
-            ui.postDelayed(checkDrawn, 5_000L)
+            ui.postDelayed(checkDrawn, DRAW_WAIT)
         } catch (e: Exception) { failed("o painel não abriu" + (if (shared) " (tela pública)" else "") + ": " + CarLog.brief(e)) }
     }
 
@@ -502,6 +509,8 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
     }
     companion object {
         @Volatile var lastTap = ""
+        /** How long the first drawing may take (ms). */
+        private const val DRAW_WAIT = 8_000L
         /** How long to wait before each new try (ms). */
         private val WAITS = longArrayOf(300L, 1_000L, 3_000L, 6_000L, 10_000L)
     }
