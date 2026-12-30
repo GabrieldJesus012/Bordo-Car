@@ -6,6 +6,9 @@ import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
 import android.widget.FrameLayout
 import androidx.car.app.AppManager
 import androidx.car.app.CarAppService
@@ -25,8 +28,11 @@ import androidx.car.app.model.SearchTemplate
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.validation.HostValidator
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -37,6 +43,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.bordocar.CarLog
 import com.bordocar.Drive
 import com.bordocar.DriveService
 import com.bordocar.Prefs
@@ -54,7 +61,11 @@ class BordoCarService : CarAppService() {
     // only Google's car hosts (Android Auto) may connect
     override fun createHostValidator(): HostValidator =
         HostValidator.Builder(applicationContext).addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).build()
-    override fun onCreateSession(): Session = BordoSession()
+    override fun onCreateSession(): Session {
+        CarLog.watchCrashes(this)
+        CarLog.add(this, "conectou ao carro")
+        return BordoSession()
+    }
 }
 
 /** Hands a destination to the navigation app Android Auto uses (Waze or Google Maps): an address, a place name or "lat,lon". */
@@ -220,7 +231,8 @@ class BordoSession : Session() {
             override fun favourites() { screen.screenManager.push(FavouritesScreen(carContext)) }
             override fun search() { screen.screenManager.push(SearchScreen(carContext, null)) }
         })
-        try { carContext.getCarService(AppManager::class.java).setSurfaceCallback(surface) } catch (e: Exception) { }
+        try { carContext.getCarService(AppManager::class.java).setSurfaceCallback(surface) }
+        catch (e: Exception) { CarLog.add(app, "o Android Auto recusou o pedido da tela: " + CarLog.brief(e)) }
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
                 // unplugged: the trip being driven is saved and the GPS rests
@@ -350,17 +362,29 @@ class FavouritesScreen(carContext: CarContext) : Screen(carContext) {
 }
 
 /**
- * Puts the dashboard on the car screen: Android Auto hands over a surface; a private virtual display shows on it, and the
- * dashboard (Compose) runs on that display. Taps come in as positions and go to whatever card is there.
+ * Puts the dashboard on the car screen: Android Auto hands over a surface; a virtual display shows on it, and the dashboard
+ * (Compose) runs on that display. Taps come in as positions and go to whatever card is there.
+ *
+ * When Android refuses the display's window, or nothing gets drawn, it's tried again (see [open]) instead of leaving the screen
+ * black, and each step is noted in "Diagnóstico" ([CarLog]).
  */
 class DashSurface(private val carContext: CarContext, private val actions: DashActions) : SurfaceCallback {
+    private var surface: Surface? = null
     private var display: VirtualDisplay? = null
     private var presentation: Presentation? = null
     private val owner = ComposeOwner()
     private val area = mutableStateOf<Rect?>(null)
     private val scale = mutableStateOf(1.5f)
-    private var width = 1; private var height = 1
+    private var width = 1; private var height = 1; private var dpi = 160
     private var dens = 1f
+    private var tries = 0
+    private var drawn = false
+    private var released = false
+    private val ui = Handler(Looper.getMainLooper())
+    private val reopen = Runnable { open() }
+    private val checkDrawn = Runnable { if (!drawn && surface != null) failed("o painel abriu, mas nada foi desenhado") }
+
+    private fun note(what: String) = CarLog.add(carContext, what)
 
     /** Sized to about 720 units across the screen's short side (the size the design is drawn for), never below the car's own scale. */
     private fun fit() {
@@ -370,55 +394,132 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
     }
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
-        val s = surfaceContainer.surface ?: return
-        width = surfaceContainer.width.coerceAtLeast(1); height = surfaceContainer.height.coerceAtLeast(1)
-        val existing = display
-        if (existing != null) { existing.surface = s; existing.resize(width, height, surfaceContainer.dpi); fit(); return }
-        try {
-            val dm = carContext.getSystemService(DisplayManager::class.java)
-            val vd = dm.createVirtualDisplay("BordoCar", width, height, surfaceContainer.dpi, s, DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
-            display = vd
-            val p = Presentation(carContext, vd.display)
-            dens = p.context.resources.displayMetrics.density
-            fit()
-            val root = FrameLayout(p.context)
-            owner.start()
-            root.setViewTreeLifecycleOwner(owner); root.setViewTreeSavedStateRegistryOwner(owner); root.setViewTreeViewModelStoreOwner(owner)
-            val view = ComposeView(p.context)
-            val appCtx = carContext.applicationContext
-            view.setContent {
-                val base = LocalDensity.current
-                val d = Density(base.density * scale.value, 1f)
-                CompositionLocalProvider(LocalDensity provides d) {
-                    // keep inside the part Android Auto leaves free (its bar and buttons)
-                    val a = area.value
-                    fun px(v: Int) = (v.coerceAtLeast(0) / d.density).dp
-                    val l = px(a?.left ?: 0); val t = px(a?.top ?: 0)
-                    val r = px(width - (a?.right ?: width)); val b = px(height - (a?.bottom ?: height))
-                    // (the top: Android Auto counts its two buttons there as covered, but the dashboard's top bar is made to sit under them)
-                    CompositionLocalProvider(com.bordocar.ui.LocalOnCar provides true) { Dashboard(appCtx, actions, l + 16.dp, 12.dp, r + 16.dp, b + 12.dp) }
-                }
-            }
-            root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            p.setContentView(root)
-            p.show()
-            presentation = p
-        } catch (e: Exception) { android.util.Log.w("BordoCar", "couldn't put the dashboard on the car screen", e) }
+        val s = surfaceContainer.surface
+        if (s == null || !s.isValid) { note("o Android Auto não entregou a tela"); return }
+        val sameDpi = dpi == surfaceContainer.dpi
+        surface = s
+        width = surfaceContainer.width.coerceAtLeast(1); height = surfaceContainer.height.coerceAtLeast(1); dpi = surfaceContainer.dpi.coerceAtLeast(1)
+        note("tela recebida: ${width}×$height, $dpi dpi")
+        val vd = display
+        if (vd != null && sameDpi && presentation?.isShowing == true) {
+            try { vd.surface = s; vd.resize(width, height, dpi); fit(); ui.removeCallbacks(checkDrawn); if (!drawn) ui.postDelayed(checkDrawn, 5_000L); return } catch (e: Exception) { note("a tela não foi reaproveitada: " + CarLog.brief(e)) }
+        }
+        tries = 0
+        open()
     }
 
-    override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) { display?.surface = null }
-    override fun onVisibleAreaChanged(visibleArea: Rect) { area.value = Rect(visibleArea) }
+    /**
+     * Opens the dashboard on the surface. The display is private (only Bordo Car can draw on it); as some versions of Android refuse
+     * a window on a private display while the app isn't open on the phone, every other try uses a public presentation display.
+     */
+    private fun open() {
+        val s = surface ?: return
+        close()
+        val shared = tries % 2 == 1
+        val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+            (if (shared) DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION else 0)
+        try {
+            val vd = carContext.getSystemService(DisplayManager::class.java).createVirtualDisplay("BordoCar", width, height, dpi, s, flags)
+                ?: throw IllegalStateException("sem tela virtual")
+            display = vd
+            val p = Presentation(carContext, vd.display)
+            presentation = p
+            dens = p.context.resources.displayMetrics.density
+            fit()
+            p.setContentView(content(p))
+            // closed by Android (some versions do it when the screen changes size): opened again
+            p.setOnDismissListener { if (presentation === p && !released) failed("o Android fechou o painel") }
+            p.show()
+            ui.postDelayed(checkDrawn, 5_000L)
+        } catch (e: Exception) { failed("o painel não abriu" + (if (shared) " (tela pública)" else "") + ": " + CarLog.brief(e)) }
+    }
+
+    private fun content(p: Presentation): FrameLayout {
+        val root = FrameLayout(p.context)
+        owner.start()
+        root.setViewTreeLifecycleOwner(owner); root.setViewTreeSavedStateRegistryOwner(owner); root.setViewTreeViewModelStoreOwner(owner)
+        val view = ComposeView(p.context)
+        val appCtx = carContext.applicationContext
+        view.setContent {
+            val base = LocalDensity.current
+            val d = Density(base.density * scale.value, 1f)
+            CompositionLocalProvider(LocalDensity provides d) {
+                // keep inside the part Android Auto leaves free (its bar and buttons)
+                val a = area.value
+                fun px(v: Int) = (v.coerceAtLeast(0) / d.density).dp
+                val l = px(a?.left ?: 0)
+                val r = px(width - (a?.right ?: width)); val b = px(height - (a?.bottom ?: height))
+                // (the top: Android Auto counts its two buttons there as covered, but the dashboard's top bar is made to sit under them)
+                CompositionLocalProvider(com.bordocar.ui.LocalOnCar provides true) { Dashboard(appCtx, actions, l + 16.dp, 12.dp, r + 16.dp, b + 12.dp) }
+                // (runs each time it's drawn; only the first one counts)
+                Canvas(Modifier.size(1.dp)) {
+                    if (!drawn && presentation === p) { drawn = true; ui.removeCallbacks(checkDrawn); ui.post { note("painel na tela") } }
+                }
+            }
+        }
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        return root
+    }
+
+    /** Notes why and tries again a little later; after the last try the reason goes on the car screen itself. */
+    private fun failed(why: String) {
+        note(why)
+        close()
+        val s = surface ?: return
+        if (tries < WAITS.size) { ui.postDelayed(reopen, WAITS[tries]); tries++ }
+        else showError(s, why)
+    }
+
+    /** (Only after the last try: once drawn on like this, the surface can't take the dashboard any more.) */
+    private fun showError(s: Surface, why: String) {
+        try {
+            val c = s.lockCanvas(null)
+            val size = minOf(width, height) / 24f
+            val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textSize = size }
+            val text = "O painel do Bordo Car não abriu.\n$why\n\nDesconecte e conecte o celular. Se continuar, veja o Diagnóstico no Bordo Car do celular."
+            val w = (width * 0.7f).toInt().coerceAtLeast(1)
+            c.drawColor(android.graphics.Color.BLACK)
+            c.translate((width - w) / 2f, height * 0.25f)
+            android.text.StaticLayout.Builder.obtain(text, 0, text.length, paint, w).build().draw(c)
+            s.unlockCanvasAndPost(c)
+        } catch (e: Exception) { note("nem o aviso apareceu na tela: " + CarLog.brief(e)) }
+    }
+
+    override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
+        ui.removeCallbacks(reopen); ui.removeCallbacks(checkDrawn)
+        surface = null
+        try { display?.surface = null } catch (e: Exception) { }
+    }
+    override fun onVisibleAreaChanged(visibleArea: Rect) {
+        // an empty (or tiny) free area would push the whole dashboard off the screen: the whole screen is used then
+        val ok = visibleArea.width() >= width * 0.3f && visibleArea.height() >= height * 0.3f
+        if (!ok) note("área livre estranha, ignorada: ${visibleArea.toShortString()}")
+        area.value = if (ok) Rect(visibleArea) else null
+    }
     override fun onStableAreaChanged(stableArea: Rect) {}
     override fun onClick(x: Float, y: Float) {
         try { lastTap = "%.0f, %.0f".format(java.util.Locale.US, x, y) + if (CarTaps.hit(x, y)) " (botão)" else " (fora dos botões)" } catch (e: Exception) { }
     }
-    companion object { @Volatile var lastTap = "" }
+    companion object {
+        @Volatile var lastTap = ""
+        /** How long to wait before each new try (ms). */
+        private val WAITS = longArrayOf(300L, 1_000L, 3_000L, 6_000L, 10_000L)
+    }
+
+    /** Takes the dashboard off the display (to open it again, or for good). */
+    private fun close() {
+        ui.removeCallbacks(reopen); ui.removeCallbacks(checkDrawn)
+        val p = presentation; val d = display
+        presentation = null; display = null; drawn = false
+        try { p?.dismiss() } catch (e: Exception) { }
+        try { d?.release() } catch (e: Exception) { }
+    }
 
     fun release() {
+        released = true
+        surface = null
         try { owner.stop() } catch (e: Exception) { }
-        try { presentation?.dismiss() } catch (e: Exception) { }
-        try { display?.release() } catch (e: Exception) { }
-        presentation = null; display = null
+        close()
     }
 }
 

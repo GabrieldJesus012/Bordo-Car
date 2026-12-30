@@ -313,6 +313,9 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 4.dp))
                 if (open) {
                     val raw = NavNotice.lastRaw
+                    Text(CarLog.versions(this@MainActivity), color = Sub, fontSize = 12.sp)
+                    val car = CarLog.entries(this@MainActivity)
+                    if (car.isNotEmpty()) Text("Tela do carro (o mais novo em cima):\n" + car.take(15).joinToString("\n"), color = Sub, fontSize = 12.sp)
                     val tap = com.bordocar.car.DashSurface.lastTap
                     if (tap.isNotBlank()) Text("Último toque na tela do carro: $tap", color = Sub, fontSize = 12.sp)
                     val hist = com.bordocar.car.navHistory.toList()
