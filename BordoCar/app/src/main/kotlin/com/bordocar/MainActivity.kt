@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.bordocar.ui.DashActions
 import com.bordocar.ui.Dashboard
 import kotlinx.coroutines.delay
@@ -91,10 +92,11 @@ class MainActivity : ComponentActivity() {
         // (the old test log of Waze's notices, no longer kept)
         try { java.io.File(filesDir, "avisos-nav.txt").delete() } catch (e: Exception) { }
         Drive.init(this)
+        Updater.tidy(this)
         setContent { Screen() }
     }
 
-    override fun onResume() { super.onResume(); refresh.intValue++; startGps() }
+    override fun onResume() { super.onResume(); refresh.intValue++; startGps(); lifecycleScope.launch { Updater.checkOnOpen(this@MainActivity) } }
     override fun onPause() { super.onPause(); stopGps() }
 
     // with the phone's screen open (and the car not connected), the preview shows your speed and compass live
@@ -128,12 +130,27 @@ class MainActivity : ComponentActivity() {
 
     private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
+    /** "Versão X disponível": the same question as in PreFinanças. */
+    @Composable
+    private fun UpdateQuestion() {
+        val v = Updater.offer ?: return
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { Updater.later(this) },
+            containerColor = CardC,
+            title = { Text("Versão ${v.name} disponível", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) },
+            text = if (v.news.isBlank()) null else ({ Text("Novidade: ${v.news}", color = Sub, fontSize = 14.sp, modifier = Modifier.verticalScroll(rememberScrollState())) }),
+            confirmButton = { androidx.compose.material3.TextButton({ lifecycleScope.launch { Updater.install(this@MainActivity) } }) { Text("Atualizar", color = Accent, fontWeight = FontWeight.Bold) } },
+            dismissButton = { androidx.compose.material3.TextButton({ Updater.later(this) }) { Text("Depois", color = Sub) } },
+        )
+    }
+
     @Composable
     private fun Screen() {
         @Suppress("UNUSED_VARIABLE") val r = refresh.intValue
         val prefs = remember { Prefs(this) }
         var tick by remember { mutableIntStateOf(0) }
         LaunchedEffect(Unit) { while (true) { try { NowPlaying.refresh(this@MainActivity) } catch (e: Exception) { }; tick++; delay(1000) } }
+        UpdateQuestion()
         val pk = picking
         if (pk != null) { Picker(pk) { picking = null; refresh.intValue++ }; return }
         // a trip (or a whole day) on the map
@@ -150,6 +167,9 @@ class MainActivity : ComponentActivity() {
                 Text("Bordo Car", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
                 Text("  versão ${BuildConfig.VERSION_NAME}", color = Sub, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
             }
+            // how the update is going (the button is at the end of the screen, but the question comes up as the app opens)
+            if (Updater.status.isNotBlank()) Text(Updater.status, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Accent).clickable { if (!Updater.busy) Updater.status = "" }.padding(horizontal = 14.dp, vertical = 10.dp))
             // three tabs: the dashboard and settings, the trips, the fill-ups
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardC).padding(4.dp)) {
                 for ((i, label) in listOf("Início", "Viagens", "Abastecimento").withIndex())
@@ -302,9 +322,11 @@ class MainActivity : ComponentActivity() {
             Section("Android Auto") {
                 Text("Para o Bordo Car aparecer no carro: no Android Auto, ative as configurações de desenvolvedor (toque 10× em \"Versão\") e ligue \"Fontes desconhecidas\".",
                     color = Sub, fontSize = 13.sp)
-                if (BuildConfig.UPDATE_REPO.isNotBlank()) Button("Baixar a versão mais nova") {
-                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.UPDATE_REPO}/releases/download/app/BordoCar.apk"))) } catch (e: Exception) { }
-                }
+            }
+            if (Updater.available) Section("Atualização") {
+                Text("Versão instalada: ${BuildConfig.VERSION_NAME}", color = Sub, fontSize = 13.sp)
+                Button("Procurar atualização") { lifecycleScope.launch { Updater.check() } }
+                if (Updater.status.isNotBlank()) Text(Updater.status, color = Color.White, fontSize = 13.sp)
             }
             // what the app reads and does, to find a problem when something fails: closed until it's tapped
             Section("Diagnóstico") {

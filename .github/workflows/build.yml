@@ -64,4 +64,9 @@ jobs:
           gh release create app --repo "${{ github.repository }}" --title "Bordo Car" --notes "$NOTES" --latest=false 2>/dev/null \
             || gh release edit app --repo "${{ github.repository }}" --title "Bordo Car (1.0.${{ github.run_number }})" --notes "$NOTES"
           gh release upload app "$APK" --repo "${{ github.repository }}" --clobber
+          # what the app reads to know there's a newer version (after the APK, so it never offers one that isn't there yet)
+          jq -n --argjson v "$(jq '.elements[0]' BordoCar/app/build/outputs/apk/release/output-metadata.json)" --arg n "$(git log -1 --pretty=%s)" \
+            '{codigo: $v.versionCode, versao: $v.versionName, novidades: $n}' > ultima.json
+          cat ultima.json
+          gh release upload app ultima.json --repo "${{ github.repository }}" --clobber
           echo "Download link: https://github.com/${{ github.repository }}/releases/download/app/BordoCar.apk"
