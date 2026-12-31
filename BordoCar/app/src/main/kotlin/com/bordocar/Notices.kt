@@ -17,21 +17,19 @@ import androidx.core.app.NotificationManagerCompat
 import java.util.Locale
 
 /**
- * Bordo Car's notices on the car screen, over Google Maps, Waze or the music: the summary at the end of a trip, the panel every half
- * hour of driving, and the phone's battery running low. On the phone they come in silently (nothing rings, the music isn't cut);
+ * Bordo Car's notices on the car screen, over Google Maps, Waze or the music: the summary at the end of a trip
+ * and the phone's battery running low. On the phone they come in silently (nothing rings, the music isn't cut);
  * only the car shows them up front. A tap in the car opens Bordo Car.
  */
 object Notices {
     /** key of the setting, title, explanation. */
     val kinds = listOf(
         Triple("nt_trip", "Resumo ao fim da viagem", "Km, tempo dirigindo, média, máxima e o gasto de combustível"),
-        Triple("nt_panel", "Painel a cada 30 min dirigindo", "Como vai a viagem, sem sair do Maps ou do Waze"),
         Triple("nt_battery", "Bateria do celular baixa", "Quando chega a $LOW% sem estar carregando"),
     )
     private const val LOW = 20
-    private const val PANEL_S = 30 * 60L
     private const val CH = "avisos_carro"
-    private const val ID_TRIP = 51; private const val ID_PANEL = 52; private const val ID_BATTERY = 53; private const val ID_TEST = 54
+    private const val ID_TRIP = 51; private const val ID_BATTERY = 53; private const val ID_TEST = 54
     private val BR = Locale("pt", "BR")
 
     fun on(ctx: Context, key: String) = Prefs(ctx).b(key, true)
@@ -63,37 +61,20 @@ object Notices {
 
     // ---------------------------------------------------------------- while driving
 
-    private var panelTrip = 0L
-    private var panelN = 0L
     private var batteryTold = false
 
     /** The car connected. */
-    fun begin() { waiting = null; panelTrip = 0L; panelN = 0L; batteryTold = false }
+    fun begin() { waiting = null; batteryTold = false }
 
     /** Every 10 seconds with the car connected. */
     fun tick(ctx: Context) = try {
-        val cur = Drive.current()
         // the trip is over once it's stopped with no route on (otherwise it's traffic, or a stop on the way)
-        if (waiting != null && cur == null && !NavNotice.active()) postTrip(ctx)
-        if (cur != null) {
-            val n = cur.second / PANEL_S
-            if (Drive.currentStart() != panelTrip) { panelTrip = Drive.currentStart(); panelN = n }
-            if (n > panelN) {
-                panelN = n
-                // (not when Bordo Car itself is on the car screen)
-                if (on(ctx, "nt_panel") && !com.bordocar.car.DashSurface.showing) panel(ctx, Journey(cur.first, cur.second, Drive.tripMax).let { w -> waiting?.plus(w) ?: w }, ID_PANEL)
-            }
-        }
+        if (waiting != null && Drive.current() == null && !NavNotice.active()) postTrip(ctx)
         battery(ctx)
     } catch (e: Exception) { CarLog.add(ctx, "aviso falhou: " + CarLog.brief(e)) }
 
     /** The car disconnected (after the trip was ended): the summary goes to the phone. */
     fun end(ctx: Context) { try { postTrip(ctx) } catch (e: Exception) { CarLog.add(ctx, "aviso falhou: " + CarLog.brief(e)) } }
-
-    private fun panel(ctx: Context, j: Journey, id: Int, sample: Boolean = false) {
-        val text = listOfNotNull("Média ${j.average} km/h", if (j.max > 0) "máxima ${j.max}" else null, if (sample) null else "hoje ${PanelArt.km(Drive.today().first)} km").joinToString(" · ")
-        post(ctx, id, (if (sample) "Exemplo: " else "") + "${PanelArt.km(j.dist)} km · ${PanelArt.time(j.moving)} dirigindo", text, PanelArt.badge("${j.average}", "MÉDIA", j.average / 130f), 5 * 60_000L)
-    }
 
     private fun battery(ctx: Context) {
         val m = ctx.getSystemService(BatteryManager::class.java) ?: return
@@ -108,14 +89,18 @@ object Notices {
     /** A made-up notice in [seconds], to see it over Maps or Waze in the car. */
     fun test(ctx: Context, seconds: Int = 10) {
         val app = ctx.applicationContext
-        Handler(Looper.getMainLooper()).postDelayed({ panel(app, Journey(96_400.0, 5_100L, 104), ID_TEST, sample = true) }, seconds * 1000L)
+        Handler(Looper.getMainLooper()).postDelayed({
+            val j = Journey(96_400.0, 5_100L, 104)
+            val (title, text) = summary(j, 0.0, null)
+            post(app, ID_TEST, "Exemplo · $title", text, PanelArt.badge("${j.average}", "MÉDIA", j.average / 130f))
+        }, seconds * 1000L)
     }
 
     // ---------------------------------------------------------------- sending it
 
     fun allowed(ctx: Context) = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
 
-    private fun post(ctx: Context, id: Int, title: String, text: String, picture: Bitmap, goneAfter: Long = 0L) {
+    private fun post(ctx: Context, id: Int, title: String, text: String, picture: Bitmap) {
         try {
             val nm = CarNotificationManager.from(ctx)
             nm.createNotificationChannel(NotificationChannelCompat.Builder(CH, NotificationManager.IMPORTANCE_LOW).setName("Avisos no carro").build())
@@ -126,7 +111,6 @@ object Notices {
                 .setContentIntent(phone).setAutoCancel(true)
                 .extend(CarAppExtender.Builder().setContentTitle(title).setContentText(text).setLargeIcon(picture).setContentIntent(car)
                     .setImportance(NotificationManager.IMPORTANCE_HIGH).build())
-            if (goneAfter > 0) n.setTimeoutAfter(goneAfter)
             // (taken down first, so the car shows it up front again instead of quietly changing the one before)
             nm.cancel(id)
             nm.notify(id, n)

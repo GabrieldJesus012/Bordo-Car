@@ -406,7 +406,7 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
         val s = surfaceContainer.surface
         if (s == null || !s.isValid) { note("o Android Auto não entregou a tela"); return }
         val sameDpi = dpi == surfaceContainer.dpi
-        surface = s; showing = true
+        surface = s
         width = surfaceContainer.width.coerceAtLeast(1); height = surfaceContainer.height.coerceAtLeast(1); dpi = surfaceContainer.dpi.coerceAtLeast(1)
         note("tela recebida: ${width}×$height, $dpi dpi")
         val vd = display
@@ -496,7 +496,7 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
 
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
         ui.removeCallbacks(reopen); ui.removeCallbacks(checkDrawn)
-        surface = null; showing = false
+        surface = null
         try { display?.surface = null } catch (e: Exception) { }
     }
     override fun onVisibleAreaChanged(visibleArea: Rect) {
@@ -511,8 +511,6 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
     }
     companion object {
         @Volatile var lastTap = ""
-        /** True while the dashboard has the car screen (not when Maps, Waze or the music does). */
-        @Volatile var showing = false
         /** How long the first drawing may take (ms). */
         private const val DRAW_WAIT = 8_000L
         /** How long to wait before each new try (ms). */
@@ -530,7 +528,7 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
 
     fun release() {
         released = true
-        surface = null; showing = false
+        surface = null
         try { owner.stop() } catch (e: Exception) { }
         close()
     }
