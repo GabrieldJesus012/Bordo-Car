@@ -313,7 +313,7 @@ class SettingsScreen(carContext: CarContext) : Screen(carContext) {
             .setToggle(androidx.car.app.model.Toggle.Builder { on ->
                 com.bordocar.ui.Sport.set(carContext, on); invalidate()
             }.setChecked(com.bordocar.ui.Sport.enabled).build()).build())
-        list.addItem(Row.Builder().setTitle("Ver prévias").addText("Painel esportivo, mapa da curva").setBrowsable(true)
+        list.addItem(Row.Builder().setTitle("Ver prévias").addText("Painel esportivo, mapa da curva, aviso").setBrowsable(true)
             .setOnClickListener { screenManager.push(PreviewsScreen(carContext)) }.build())
         val nav = Prefs(carContext).s("navapp", "waze")
         list.addItem(Row.Builder().setTitle("Navegar com").addText((if (nav == "maps") "Google Maps" else "Waze") + " · toque para trocar")
@@ -322,7 +322,7 @@ class SettingsScreen(carContext: CarContext) : Screen(carContext) {
     }
 }
 
-/** The previews: the sporty dashboard, the map of the turn (Estrada). */
+/** The previews: the sporty dashboard, the map of the turn (Estrada), a notice over the map. */
 class PreviewsScreen(carContext: CarContext) : Screen(carContext) {
     override fun onGetTemplate(): Template {
         val list = ItemList.Builder()
@@ -330,6 +330,8 @@ class PreviewsScreen(carContext: CarContext) : Screen(carContext) {
             .setOnClickListener { com.bordocar.ui.Sport.preview(carContext); screenManager.popToRoot() }.build())
         list.addItem(Row.Builder().setTitle("Mapa da curva (modo Estrada)").addText("Anda por uma rota perto de você até a primeira curva, por 16 segundos")
             .setOnClickListener { com.bordocar.ui.JunctionPreview.start(carContext); screenManager.popToRoot() }.build())
+        list.addItem(Row.Builder().setTitle("Aviso por cima do mapa").addText("Toque e abra o Maps ou o Waze: aparece em 10 segundos")
+            .setOnClickListener { com.bordocar.Notices.test(carContext); screenManager.popToRoot() }.build())
         return ListTemplate.Builder().setTitle("Ver prévias").setHeaderAction(Action.BACK).setSingleList(list.build()).build()
     }
 }
@@ -404,7 +406,7 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
         val s = surfaceContainer.surface
         if (s == null || !s.isValid) { note("o Android Auto não entregou a tela"); return }
         val sameDpi = dpi == surfaceContainer.dpi
-        surface = s
+        surface = s; showing = true
         width = surfaceContainer.width.coerceAtLeast(1); height = surfaceContainer.height.coerceAtLeast(1); dpi = surfaceContainer.dpi.coerceAtLeast(1)
         note("tela recebida: ${width}×$height, $dpi dpi")
         val vd = display
@@ -494,7 +496,7 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
 
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
         ui.removeCallbacks(reopen); ui.removeCallbacks(checkDrawn)
-        surface = null
+        surface = null; showing = false
         try { display?.surface = null } catch (e: Exception) { }
     }
     override fun onVisibleAreaChanged(visibleArea: Rect) {
@@ -509,6 +511,8 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
     }
     companion object {
         @Volatile var lastTap = ""
+        /** True while the dashboard has the car screen (not when Maps, Waze or the music does). */
+        @Volatile var showing = false
         /** How long the first drawing may take (ms). */
         private const val DRAW_WAIT = 8_000L
         /** How long to wait before each new try (ms). */
@@ -526,7 +530,7 @@ class DashSurface(private val carContext: CarContext, private val actions: DashA
 
     fun release() {
         released = true
-        surface = null
+        surface = null; showing = false
         try { owner.stop() } catch (e: Exception) { }
         close()
     }

@@ -272,6 +272,33 @@ class MainActivity : ComponentActivity() {
                 Text("A prévia aparece no painel aqui em cima e na tela do carro, se estiver conectado.", color = Sub, fontSize = 12.sp)
             }
 
+            Section("Avisos no carro") {
+                Text("Aparecem por cima do Google Maps, do Waze ou da música, sem precisar abrir o Bordo. No celular chegam em silêncio.", color = Sub, fontSize = 12.sp)
+                for ((key, title, sub) in Notices.kinds) {
+                    var on by remember { mutableStateOf(Notices.on(this@MainActivity, key)) }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(sub, color = Sub, fontSize = 12.sp)
+                        }
+                        androidx.compose.material3.Switch(on, { on = it; prefs.put(key, it) })
+                    }
+                }
+                if (!Notices.allowed(this@MainActivity)) Text("As notificações do Bordo Car estão desligadas: ligue em Permissões, logo abaixo.", color = Color(0xFFFFC24E), fontSize = 13.sp)
+                Button("Testar (aparece em 10 s)") {
+                    Notices.test(this@MainActivity)
+                    android.widget.Toast.makeText(this@MainActivity, "Deixe o Maps ou o Waze na tela do carro", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+
+            Section("Widget") {
+                Text("O painel esportivo na tela inicial do celular: a velocidade com o carro conectado; fora dele, os km de hoje e do mês. " +
+                    "O Google anunciou widgets na tela do Android Auto; quando chegarem, este pode aparecer lá.", color = Sub, fontSize = 12.sp)
+                Button("Adicionar à tela inicial") {
+                    if (!PanelWidget.add(this@MainActivity)) android.widget.Toast.makeText(this@MainActivity, "Segure o dedo na tela inicial, toque em Widgets e procure o Bordo Car", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+
             Section("Permissões") {
                 val loc = has(Manifest.permission.ACCESS_FINE_LOCATION)
                 val notif = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)

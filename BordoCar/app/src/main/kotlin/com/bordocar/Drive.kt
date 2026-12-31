@@ -36,6 +36,9 @@ object Drive {
     /** Bumped whenever the distance changes, so the cards re-read the totals. */
     var tick by mutableStateOf(0)
 
+    /** Told of each trip saved as it ends (with its top speed), while the car is connected. */
+    @Volatile var onTripEnd: ((Trip, Int) -> Unit)? = null
+
     private var prefs: Prefs? = null
     private var tripOn = false
     private var tripT0 = 0L
@@ -117,7 +120,7 @@ object Drive {
         else if (sp < 0.8 && drove) {
             if (stillSince == 0L) stillSince = now
             else if (now - stillSince > 120_000) {
-                if (tripOn && tripDistance > 300) { Tracks.add(tripT0, p, force = true); Tracks.flush(); save(Trip(tripT0, stillSince, tripDistance, tripMoveSec, tripFrom, p)) }
+                if (tripOn && tripDistance > 300) { Tracks.add(tripT0, p, force = true); Tracks.flush(); ended(Trip(tripT0, stillSince, tripDistance, tripMoveSec, tripFrom, p)) }
                 else if (tripOn) Tracks.drop(tripT0)
                 tripOn = false; drove = false; stillSince = 0L
                 prefs?.put("tripcur", "")
@@ -129,7 +132,7 @@ object Drive {
     /** The car was switched off (or the phone unplugged): the trip being driven ends and is saved now. */
     fun endTrip() {
         try {
-            if (tripOn && tripDistance > 300) { pos?.let { Tracks.add(tripT0, it, force = true) }; Tracks.flush(); save(Trip(tripT0, System.currentTimeMillis(), tripDistance, tripMoveSec, tripFrom, pos)) }
+            if (tripOn && tripDistance > 300) { pos?.let { Tracks.add(tripT0, it, force = true) }; Tracks.flush(); ended(Trip(tripT0, System.currentTimeMillis(), tripDistance, tripMoveSec, tripFrom, pos)) }
             else if (tripOn) Tracks.drop(tripT0)
             tripOn = false; drove = false; stillSince = 0L
             prefs?.put("tripcur", "")
@@ -175,6 +178,8 @@ object Drive {
     }
 
     private fun ll(o: JSONObject, a: String, b: String): LL? = if (o.has(a) && o.has(b)) LL(o.getDouble(a), o.getDouble(b)) else null
+
+    private fun ended(t: Trip) { save(t); try { onTripEnd?.invoke(t, tripMax) } catch (e: Exception) { } }
 
     private fun save(t: Trip) {
         val a = JSONArray()

@@ -27,6 +27,7 @@ class DriveService : Service(), LocationListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!running) { Notices.begin(); Drive.onTripEnd = { t, max -> Notices.tripEnded(t, max) } }
         running = true
         startForegroundNotice()
         startGps()
@@ -42,6 +43,8 @@ class DriveService : Service(), LocationListener {
             val quiet = System.currentTimeMillis() - Drive.lastFixAt
             if (quiet > 6_000L && Drive.speed != 0.0) Drive.speed = 0.0
             if (quiet > 20_000L) { try { lm?.removeUpdates(this@DriveService) } catch (e: Exception) { }; lm = null; startGps() }
+            Notices.tick(this@DriveService)
+            if (quiet > 10_000L) PanelWidget.refresh(this@DriveService)
             watch.postDelayed(this, 10_000L)
         }
     }
@@ -72,6 +75,7 @@ class DriveService : Service(), LocationListener {
         try {
             Drive.onLocation(this, l)
             Drive.pos?.let { Limits.update(it, Drive.heading) }
+            PanelWidget.live(this)
         } catch (e: Exception) { }
     }
     override fun onProviderDisabled(provider: String) {}
@@ -89,6 +93,9 @@ class DriveService : Service(), LocationListener {
         // the car was switched off: where it was left (not near Casa / Trabalho), and the trip ends
         try { Parking.note(this, Drive.pos) } catch (e: Exception) { }
         Drive.endTrip()
+        Drive.onTripEnd = null
+        Notices.end(this)
+        PanelWidget.refresh(this)
         super.onDestroy()
     }
 

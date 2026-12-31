@@ -63,6 +63,18 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <!-- the sporty panel on the phone's home screen -->
+        <receiver
+            android:name=".PanelWidget"
+            android:exported="false"
+            android:label="Bordo Car: painel">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_panel" />
+        </receiver>
         <!-- the GPS while the phone is on Android Auto (km today, speed, compass) -->
         <service
             android:name=".DriveService"
